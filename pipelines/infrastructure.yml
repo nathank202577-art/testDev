@@ -1,0 +1,175 @@
+trigger: none
+
+parameters:
+  - name: environment
+    displayName: Target Environment
+    type: string
+    default: dev
+    values:
+      - dev
+      - staging
+      - prod
+  - name: action
+    displayName: Terraform Action
+    type: string
+    default: plan
+    values:
+      - plan
+      - apply
+      - destroy
+
+variables:
+  - group: terraform-backend-${{ parameters.environment }}
+  - name: TF_DIR
+    value: $(Build.SourcesDirectory)/infra/terraform
+  - name: TF_VAR_FILE
+    value: $(Build.SourcesDirectory)/infra/terraform/env/${{ parameters.environment }}.tfvars
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: Validate
+    displayName: Terraform Validate
+    jobs:
+      - job: Validate
+        displayName: Init & Validate
+        steps:
+          - task: TerraformInstaller@1
+            displayName: Install Terraform
+            inputs:
+              terraformVersion: '1.7.5'
+
+          - task: TerraformTaskV4@4
+            displayName: Terraform Init
+            inputs:
+              provider: azurerm
+              command: init
+              workingDirectory: $(TF_DIR)
+              backendServiceArm: $(ARM_SERVICE_CONNECTION)
+              backendAzureRmResourceGroupName: $(TF_BACKEND_RG)
+              backendAzureRmStorageAccountName: $(TF_BACKEND_SA)
+              backendAzureRmContainerName: tfstate
+              backendAzureRmKey: ${{ parameters.environment }}.terraform.tfstate
+
+          - task: TerraformTaskV4@4
+            displayName: Terraform Validate
+            inputs:
+              provider: azurerm
+              command: validate
+              workingDirectory: $(TF_DIR)
+
+          - task: TerraformTaskV4@4
+            displayName: Terraform Format Check
+            inputs:
+              provider: azurerm
+              command: custom
+              customCommand: fmt
+              commandOptions: '-check -recursive'
+              workingDirectory: $(TF_DIR)
+
+  - stage: Plan
+    displayName: Terraform Plan
+    dependsOn: Validate
+    jobs:
+      - job: Plan
+        displayName: Generate Plan
+        steps:
+          - task: TerraformInstaller@1
+            inputs:
+              terraformVersion: '1.7.5'
+
+          - task: TerraformTaskV4@4
+            displayName: Terraform Init
+            inputs:
+              provider: azurerm
+              command: init
+              workingDirectory: $(TF_DIR)
+              backendServiceArm: $(ARM_SERVICE_CONNECTION)
+              backendAzureRmResourceGroupName: $(TF_BACKEND_RG)
+              backendAzureRmStorageAccountName: $(TF_BACKEND_SA)
+              backendAzureRmContainerName: tfstate
+              backendAzureRmKey: ${{ parameters.environment }}.terraform.tfstate
+
+          - task: TerraformTaskV4@4
+            displayName: Terraform Plan
+            inputs:
+              provider: azurerm
+              command: plan
+              workingDirectory: $(TF_DIR)
+              commandOptions: >
+                -var-file=$(TF_VAR_FILE)
+                -var="sql_admin_password=$(SQL_ADMIN_PASSWORD)"
+                -out=$(Pipeline.Workspace)/tfplan
+              environmentServiceNameAzureRM: $(ARM_SERVICE_CONNECTION)
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish Plan Artifact
+            inputs:
+              targetPath: $(Pipeline.Workspace)/tfplan
+              artifact: tfplan-${{ parameters.environment }}
+
+  - stage: Approve
+    displayName: Manual Approval (prod only)
+    dependsOn: Plan
+    condition: and(succeeded(), eq('${{ parameters.environment }}', 'prod'))
+    jobs:
+      - job: WaitForApproval
+        displayName: Awaiting approval
+        pool: server
+        steps:
+          - task: ManualValidation@0
+            displayName: Approve Terraform Apply
+            inputs:
+              notifyUsers: ''
+              instructions: 'Review the Terraform plan for production and approve to apply.'
+              onTimeout: reject
+
+  - stage: Apply
+    displayName: Terraform Apply
+    dependsOn:
+      - Plan
+      - Approve
+    condition: |
+      and(
+        succeeded('Plan'),
+        or(
+          succeeded('Approve'),
+          and(ne('${{ parameters.environment }}', 'prod'), eq(dependencies.Plan.result, 'Succeeded'))
+        ),
+        eq('${{ parameters.action }}', 'apply')
+      )
+    jobs:
+      - job: Apply
+        displayName: Apply Infrastructure
+        steps:
+          - task: TerraformInstaller@1
+            inputs:
+              terraformVersion: '1.7.5'
+
+          - task: DownloadPipelineArtifact@2
+            displayName: Download Plan
+            inputs:
+              artifact: tfplan-${{ parameters.environment }}
+              path: $(Pipeline.Workspace)/tfplan
+
+          - task: TerraformTaskV4@4
+            displayName: Terraform Init
+            inputs:
+              provider: azurerm
+              command: init
+              workingDirectory: $(TF_DIR)
+              backendServiceArm: $(ARM_SERVICE_CONNECTION)
+              backendAzureRmResourceGroupName: $(TF_BACKEND_RG)
+              backendAzureRmStorageAccountName: $(TF_BACKEND_SA)
+              backendAzureRmContainerName: tfstate
+              backendAzureRmKey: ${{ parameters.environment }}.terraform.tfstate
+
+          - task: TerraformTaskV4@4
+            displayName: Terraform Apply
+            inputs:
+              provider: azurerm
+              command: apply
+              workingDirectory: $(TF_DIR)
+              commandOptions: $(Pipeline.Workspace)/tfplan/tfplan
+              environmentServiceNameAzureRM: $(ARM_SERVICE_CONNECTION)

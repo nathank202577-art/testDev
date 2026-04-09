@@ -1,0 +1,180 @@
+# ---------------------------------------------------------------------------
+# PR Quality Gate Pipeline
+#
+# Runs automatically on every Pull Request targeting main.
+# Blocks merge until all quality checks pass.
+# ---------------------------------------------------------------------------
+
+trigger: none
+
+pr:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - src/**
+      - "*.sln"
+      - "*.props"
+      - "*.targets"
+      - pipelines/pr-quality-gate.yml
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "true"
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  buildConfiguration: Release
+  solutionFile: "PetFoodPricing.sln"
+
+# ---------------------------------------------------------------------------
+# Stage: Quality
+# ---------------------------------------------------------------------------
+stages:
+  - stage: Quality
+    displayName: "Quality Gate"
+
+    jobs:
+      # -----------------------------------------------------------------------
+      # Job 1 — Restore, Build, Test
+      # -----------------------------------------------------------------------
+      - job: BuildAndTest
+        displayName: "Build & Test"
+        timeoutInMinutes: 20
+
+        steps:
+          - checkout: self
+            fetchDepth: 0  # Full history required by SonarQube
+
+          - task: UseDotNet@2
+            displayName: "Install .NET 10 SDK"
+            inputs:
+              packageType: sdk
+              version: "10.x"
+
+          - task: DotNetCoreCLI@2
+            displayName: "dotnet restore"
+            inputs:
+              command: restore
+              projects: "$(solutionFile)"
+              feedsToUse: select
+
+          - task: DotNetCoreCLI@2
+            displayName: "dotnet build"
+            inputs:
+              command: build
+              projects: "$(solutionFile)"
+              arguments: >
+                --no-restore
+                -c $(buildConfiguration)
+
+          # SonarQube / SonarCloud analysis
+          # Uncomment and configure when a SonarQube service connection is available.
+          # - task: SonarQubePrepare@5
+          #   displayName: "SonarQube: Prepare Analysis"
+          #   inputs:
+          #     SonarQube: "SonarQube-ServiceConnection"
+          #     scannerMode: MSBuild
+          #     projectKey: "petfoodpricing"
+          #     projectName: "PetFoodPricing"
+          #     extraProperties: |
+          #       sonar.exclusions=**/obj/**,**/bin/**,**/*.Designer.cs
+          #       sonar.cs.opencover.reportsPaths=$(Agent.TempDirectory)/**/coverage.opencover.xml
+
+          - task: DotNetCoreCLI@2
+            displayName: "dotnet test (with coverage)"
+            inputs:
+              command: test
+              projects: "**/*.Tests.csproj"
+              arguments: >
+                --no-build
+                -c $(buildConfiguration)
+                --collect:"XPlat Code Coverage"
+                --results-directory $(Agent.TempDirectory)/TestResults
+                --logger trx
+                --
+                DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
+
+          # - task: SonarQubeAnalyze@5
+          #   displayName: "SonarQube: Run Analysis"
+
+          # - task: SonarQubePublish@5
+          #   displayName: "SonarQube: Publish Quality Gate Result"
+          #   inputs:
+          #     pollingTimeoutSec: "300"
+
+          - task: PublishTestResults@2
+            displayName: "Publish test results"
+            condition: always()
+            inputs:
+              testResultsFormat: VSTest
+              testResultsFiles: "$(Agent.TempDirectory)/TestResults/**/*.trx"
+              mergeTestResults: true
+              failTaskOnFailedTests: true
+
+          - task: PublishCodeCoverageResults@2
+            displayName: "Publish code coverage"
+            condition: always()
+            inputs:
+              summaryFileLocation: "$(Agent.TempDirectory)/**/coverage.opencover.xml"
+
+          - task: DotNetCoreCLI@2
+            displayName: "Security scan — dotnet list package --vulnerable"
+            inputs:
+              command: custom
+              custom: list
+              arguments: "package --vulnerable --include-transitive"
+            # The task itself does not fail on vulnerable packages; pipe to a check script.
+            continueOnError: true
+
+          - script: |
+              REPORT=$(dotnet list package --vulnerable --include-transitive 2>&1)
+              echo "$REPORT"
+              if echo "$REPORT" | grep -q "has the following vulnerable packages"; then
+                echo "##vso[task.logissue type=warning]Vulnerable NuGet packages detected. Review output above."
+                echo "##vso[task.complete result=SucceededWithIssues;]Vulnerable packages found."
+              fi
+            displayName: "Evaluate vulnerability report"
+
+      # -----------------------------------------------------------------------
+      # Job 2 — Static Analysis (runs in parallel with BuildAndTest)
+      # -----------------------------------------------------------------------
+      - job: StaticAnalysis
+        displayName: "Static Analysis"
+        timeoutInMinutes: 15
+
+        steps:
+          - checkout: self
+
+          - task: UseDotNet@2
+            displayName: "Install .NET 10 SDK"
+            inputs:
+              packageType: sdk
+              version: "10.x"
+
+          - task: DotNetCoreCLI@2
+            displayName: "dotnet restore (for format check)"
+            inputs:
+              command: restore
+              projects: "$(solutionFile)"
+
+          - script: |
+              dotnet format $(solutionFile) \
+                --verify-no-changes \
+                --severity warn \
+                --verbosity diagnostic
+            displayName: "dotnet format — verify no changes"
+
+          - task: DotNetCoreCLI@2
+            displayName: "dotnet build — warnings as errors (key categories)"
+            inputs:
+              command: build
+              projects: "$(solutionFile)"
+              arguments: >
+                --no-restore
+                -c $(buildConfiguration)
+                /warnaserror:CS8600,CS8601,CS8602,CS8603,CS8604,CS8618,CS8625
+                /p:TreatWarningsAsErrors=false
+            # Only nullable-related warnings treated as errors; tune per project policy.

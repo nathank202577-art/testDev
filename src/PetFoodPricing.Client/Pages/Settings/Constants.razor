@@ -1,0 +1,107 @@
+@page "/settings/constants"
+@attribute [Authorize]
+@inject IConstantsService ConstantsService
+@inject IToastService Toast
+
+<PageTitle>Constants — Barrett Pet Nutrition</PageTitle>
+
+<div class="page-header mb-4">
+    <h1 class="h3 mb-0">System Constants</h1>
+    <p class="text-muted mb-0">Manage default values used in pricing calculations.</p>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-body p-0">
+        @if (_loading)
+        {
+            <div class="p-5 text-center"><LoadingSpinner /></div>
+        }
+        else
+        {
+            <table class="table mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Key</th>
+                        <th>Category</th>
+                        <th>Value</th>
+                        <th>Description</th>
+                        <th>Last Updated</th>
+                        <th class="text-end">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var c in _constants)
+                    {
+                        <tr>
+                            <td class="fw-semibold font-monospace">@c.Key</td>
+                            <td><span class="badge bg-light text-dark border">@c.Category</span></td>
+                            <td>
+                                @if (_editingId == c.Id)
+                                {
+                                    <input class="form-control form-control-sm" style="max-width:150px"
+                                           @bind="_editValue" @bind:event="oninput" />
+                                }
+                                else
+                                {
+                                    <span class="font-monospace">@c.Value</span>
+                                }
+                            </td>
+                            <td class="text-muted small">@c.Description</td>
+                            <td class="text-muted small">
+                                @(c.UpdatedAt?.ToString("MMM d, yyyy") ?? "—")
+                                @if (!string.IsNullOrEmpty(c.UpdatedBy))
+                                { <span> by @c.UpdatedBy</span> }
+                            </td>
+                            <td class="text-end">
+                                @if (_editingId == c.Id)
+                                {
+                                    <button class="btn btn-sm btn-primary me-1" @onclick="() => SaveConstant(c)" disabled="@_saving">
+                                        @if (_saving) { <span class="spinner-border spinner-border-sm me-1"></span> } Save
+                                    </button>
+                                    <button class="btn btn-sm btn-outline-secondary" @onclick="CancelEdit">Cancel</button>
+                                }
+                                else
+                                {
+                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => StartEdit(c)">Edit</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+</div>
+
+@code {
+    private bool _loading = true;
+    private bool _saving;
+    private int? _editingId;
+    private string _editValue = "";
+    private List<AppConstantDto> _constants = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _constants = await ConstantsService.GetConstantsAsync();
+        _loading = false;
+    }
+
+    private void StartEdit(AppConstantDto c) { _editingId = c.Id; _editValue = c.Value; }
+    private void CancelEdit() { _editingId = null; _editValue = ""; }
+
+    private async Task SaveConstant(AppConstantDto c)
+    {
+        _saving = true;
+        var updated = c with { Value = _editValue };
+        var ok = await ConstantsService.UpdateConstantAsync(c.Id, updated);
+        if (ok)
+        {
+            Toast.ShowSuccess($"{c.Key} updated.");
+            var idx = _constants.IndexOf(c);
+            if (idx >= 0) _constants[idx] = updated;
+            CancelEdit();
+        }
+        else Toast.ShowError("Failed to update.");
+        _saving = false;
+    }
+}

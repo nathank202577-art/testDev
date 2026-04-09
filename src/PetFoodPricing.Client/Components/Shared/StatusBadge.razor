@@ -1,0 +1,13 @@
+@* Renders a Bootstrap badge styled for Draft/Published status *@
+<span class="badge @BadgeClass">@Status</span>
+
+@code {
+    [Parameter, EditorRequired] public string Status { get; set; } = "";
+
+    private string BadgeClass => Status?.ToLower() switch
+    {
+        "published" => "bg-success",
+        "draft"     => "bg-warning text-dark",
+        _           => "bg-secondary"
+    };
+}

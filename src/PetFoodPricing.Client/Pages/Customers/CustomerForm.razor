@@ -1,0 +1,133 @@
+@page "/customers/new"
+@page "/customers/{Id:int}/edit"
+@attribute [Authorize]
+@inject ICustomerService CustomerService
+@inject NavigationManager Nav
+@inject IToastService Toast
+
+<PageTitle>@(Id == 0 ? "New Customer" : "Edit Customer") — Barrett Pet Nutrition</PageTitle>
+
+<div class="d-flex align-items-center gap-3 mb-4">
+    <a href="@(Id == 0 ? "/customers" : $"/customers/{Id}")" class="btn btn-outline-secondary btn-sm">← Back</a>
+    <h1 class="h3 mb-0">@(Id == 0 ? "Add Customer" : "Edit Customer")</h1>
+</div>
+
+@if (_loading)
+{
+    <div class="p-5 text-center"><LoadingSpinner /></div>
+}
+else
+{
+    <div class="card shadow-sm" style="max-width:700px">
+        <div class="card-body">
+            <EditForm Model="_model" OnValidSubmit="Save">
+                <DataAnnotationsValidator />
+                <ValidationSummary class="alert alert-danger" />
+
+                <div class="row g-3">
+                    <div class="col-md-8">
+                        <label class="form-label fw-semibold">Customer Name <span class="text-danger">*</span></label>
+                        <InputText class="form-control" @bind-Value="_model.Name" placeholder="e.g. Petco Distribution" />
+                        <ValidationMessage For="() => _model.Name" />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">External ID</label>
+                        <InputText class="form-control" @bind-Value="_model.ExternalId" placeholder="C5 / Plex ID" />
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">Contact Name</label>
+                        <InputText class="form-control" @bind-Value="_model.ContactName" />
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">Contact Email</label>
+                        <InputText type="email" class="form-control" @bind-Value="_model.ContactEmail" />
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">Contact Phone</label>
+                        <InputText class="form-control" @bind-Value="_model.ContactPhone" />
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">Address</label>
+                        <InputText class="form-control" @bind-Value="_model.Address" />
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label fw-semibold">City</label>
+                        <InputText class="form-control" @bind-Value="_model.City" />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label fw-semibold">State</label>
+                        <InputText class="form-control" @bind-Value="_model.State" maxlength="2" />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold">ZIP</label>
+                        <InputText class="form-control" @bind-Value="_model.Zip" />
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label fw-semibold">Notes</label>
+                        <InputTextArea class="form-control" @bind-Value="_model.Notes" rows="3" />
+                    </div>
+                    @if (Id > 0)
+                    {
+                        <div class="col-12">
+                            <div class="form-check">
+                                <InputCheckbox class="form-check-input" id="isActive" @bind-Value="_model.IsActive" />
+                                <label class="form-check-label" for="isActive">Active</label>
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                <div class="d-flex gap-2 mt-4">
+                    <button type="submit" class="btn btn-primary" disabled="@_saving">
+                        @if (_saving) { <span class="spinner-border spinner-border-sm me-1"></span> }
+                        @(Id == 0 ? "Create Customer" : "Save Changes")
+                    </button>
+                    <a href="@(Id == 0 ? "/customers" : $"/customers/{Id}")" class="btn btn-outline-secondary">Cancel</a>
+                </div>
+            </EditForm>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+    private bool _loading = true;
+    private bool _saving;
+    private CustomerDto _model = new() { IsActive = true };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _loading = true;
+        if (Id > 0)
+        {
+            var existing = await CustomerService.GetCustomerAsync(Id);
+            if (existing is not null) _model = existing;
+        }
+        _loading = false;
+    }
+
+    private async Task Save()
+    {
+        _saving = true;
+        try
+        {
+            if (Id == 0)
+            {
+                var created = await CustomerService.CreateCustomerAsync(_model);
+                if (created is not null)
+                {
+                    Toast.ShowSuccess("Customer created.");
+                    Nav.NavigateTo($"/customers/{created.Id}");
+                }
+                else Toast.ShowError("Failed to create customer.");
+            }
+            else
+            {
+                var ok = await CustomerService.UpdateCustomerAsync(Id, _model);
+                if (ok) { Toast.ShowSuccess("Customer updated."); Nav.NavigateTo($"/customers/{Id}"); }
+                else Toast.ShowError("Failed to update customer.");
+            }
+        }
+        finally { _saving = false; }
+    }
+}

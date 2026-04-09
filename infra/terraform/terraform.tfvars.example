@@ -1,0 +1,38 @@
+# ---------------------------------------------------------------------------
+# terraform.tfvars.example
+#
+# Copy this file to terraform.tfvars (git-ignored) and fill in real values,
+# OR supply variables via pipeline environment / -var flags.
+#
+# NEVER commit terraform.tfvars — it may contain sensitive values.
+# ---------------------------------------------------------------------------
+
+project_name = "petfoodpricing"
+environment  = "dev"
+location     = "eastus2"
+
+# SQL Server
+sql_admin_login = "sqladmin"
+# sql_admin_password = "set-via-pipeline-variable-TF_VAR_sql_admin_password"
+
+# Microsoft Entra ID
+entra_tenant_id     = "00000000-0000-0000-0000-000000000000"
+entra_client_id     = "00000000-0000-0000-0000-000000000001"   # API app registration
+entra_client_id_web = "00000000-0000-0000-0000-000000000002"   # Web app registration
+
+# CORS — update after first deploy once the client URL is known
+allowed_origins = [
+  "https://ca-petfoodpricing-client-dev.azurecontainerapps.io",
+]
+
+# Optional overrides (defaults are fine for dev)
+# container_image_tag    = "latest"
+# sql_sku                = "S1"
+# container_cpu          = 0.5
+# container_memory       = "1.0Gi"
+# enable_zone_redundancy = false
+
+tags = {
+  cost_center = "engineering"
+  owner       = "platform-team"
+}

@@ -1,0 +1,162 @@
+@page "/package-formats"
+@attribute [Authorize]
+@inject IPackageFormatService PackageFormatService
+@inject IToastService Toast
+
+<PageTitle>Package Formats — Barrett Pet Nutrition</PageTitle>
+
+<div class="page-header d-flex justify-content-between align-items-center mb-4">
+    <h1 class="h3 mb-0">Package Formats</h1>
+    <button class="btn btn-primary" @onclick="ShowCreateModal">
+        <i class="bi bi-plus-lg me-1"></i> Add Package Format
+    </button>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-body p-0">
+        @if (_loading)
+        {
+            <div class="p-5 text-center"><LoadingSpinner /></div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-hover mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Name</th>
+                            <th class="text-end">Bag Size (lbs)</th>
+                            <th class="text-end">Bags/Bundle</th>
+                            <th class="text-end">Pack Conv. Cost/lb</th>
+                            <th>Status</th>
+                            <th class="text-end">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var p in _formats)
+                        {
+                            <tr>
+                                <td class="fw-semibold">@p.Name</td>
+                                <td class="text-end">@p.BagSizeLbs</td>
+                                <td class="text-end">@p.BagsPerBundle</td>
+                                <td class="text-end">@p.PackConversionCostPerLb.ToString("C4")</td>
+                                <td><span class="badge @(p.IsActive ? "bg-success" : "bg-secondary")">@(p.IsActive ? "Active" : "Inactive")</span></td>
+                                <td class="text-end">
+                                    <button class="btn btn-sm btn-outline-secondary me-1" @onclick="() => ShowEditModal(p)">Edit</button>
+                                    <button class="btn btn-sm btn-outline-danger" @onclick="() => ConfirmDelete(p)">Delete</button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+</div>
+
+@if (_showModal)
+{
+    <div class="modal show d-block" tabindex="-1" style="background:rgba(0,0,0,.4)">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@(_editModel.Id == 0 ? "Add Package Format" : "Edit Package Format")</h5>
+                    <button type="button" class="btn-close" @onclick="CloseModal"></button>
+                </div>
+                <div class="modal-body">
+                    <EditForm Model="_editModel" OnValidSubmit="Save">
+                        <DataAnnotationsValidator />
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Name <span class="text-danger">*</span></label>
+                            <InputText class="form-control" @bind-Value="_editModel.Name" placeholder="e.g. 30lb Bag" />
+                        </div>
+                        <div class="row g-3 mb-3">
+                            <div class="col-6">
+                                <label class="form-label fw-semibold">Bag Size (lbs) <span class="text-danger">*</span></label>
+                                <InputNumber class="form-control" @bind-Value="_editModel.BagSizeLbs" />
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label fw-semibold">Bags/Bundle <span class="text-danger">*</span></label>
+                                <InputNumber class="form-control" @bind-Value="_editModel.BagsPerBundle" />
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Pack Conversion Cost/lb <span class="text-danger">*</span></label>
+                            <div class="input-group">
+                                <span class="input-group-text">$</span>
+                                <InputNumber class="form-control" @bind-Value="_editModel.PackConversionCostPerLb" />
+                            </div>
+                            <div class="form-text">Smaller bags typically have a higher cost/lb.</div>
+                        </div>
+                        <div class="modal-footer px-0 pb-0">
+                            <button type="button" class="btn btn-outline-secondary" @onclick="CloseModal">Cancel</button>
+                            <button type="submit" class="btn btn-primary" disabled="@_saving">
+                                @if (_saving) { <span class="spinner-border spinner-border-sm me-1"></span> } Save
+                            </button>
+                        </div>
+                    </EditForm>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_deleteTarget is not null)
+{
+    <ConfirmDialog Title="Delete Package Format"
+                   Message=@($"Delete <strong>{_deleteTarget.Name}</strong>? This will fail if any active SKUs use this format.")
+                   OnConfirm="ExecuteDelete"
+                   OnCancel="() => _deleteTarget = null" />
+}
+
+@code {
+    private bool _loading = true;
+    private bool _saving;
+    private bool _showModal;
+    private List<PackageFormatDto> _formats = [];
+    private PackageFormatDto _editModel = new();
+    private PackageFormatDto? _deleteTarget;
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    private async Task Load()
+    {
+        _loading = true;
+        _formats = await PackageFormatService.GetPackageFormatsAsync();
+        _loading = false;
+    }
+
+    private void ShowCreateModal() { _editModel = new PackageFormatDto { IsActive = true }; _showModal = true; }
+    private void ShowEditModal(PackageFormatDto p) { _editModel = p with { }; _showModal = true; }
+    private void CloseModal() => _showModal = false;
+
+    private async Task Save()
+    {
+        _saving = true;
+        bool ok;
+        if (_editModel.Id == 0)
+        {
+            var created = await PackageFormatService.CreatePackageFormatAsync(_editModel);
+            ok = created is not null;
+            if (ok) Toast.ShowSuccess("Package format created.");
+        }
+        else
+        {
+            ok = await PackageFormatService.UpdatePackageFormatAsync(_editModel.Id, _editModel);
+            if (ok) Toast.ShowSuccess("Package format updated.");
+        }
+        if (!ok) Toast.ShowError("Failed to save.");
+        else { CloseModal(); await Load(); }
+        _saving = false;
+    }
+
+    private void ConfirmDelete(PackageFormatDto p) => _deleteTarget = p;
+    private async Task ExecuteDelete()
+    {
+        if (_deleteTarget is null) return;
+        var ok = await PackageFormatService.DeletePackageFormatAsync(_deleteTarget.Id);
+        if (ok) { Toast.ShowSuccess("Deleted."); await Load(); }
+        else Toast.ShowError("Cannot delete — may be in use by active SKUs.");
+        _deleteTarget = null;
+    }
+}

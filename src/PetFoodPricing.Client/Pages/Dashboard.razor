@@ -1,0 +1,154 @@
+@page "/"
+@attribute [Authorize]
+@inject IPricingService PricingService
+@inject ICustomerService CustomerService
+@inject IFormulaService FormulaService
+
+<PageTitle>Dashboard — Barrett Pet Nutrition</PageTitle>
+
+<div class="page-header d-flex justify-content-between align-items-center mb-4">
+    <h1 class="h3 mb-0">Dashboard</h1>
+    <span class="text-muted small">@DateTime.Today.ToString("MMMM d, yyyy")</span>
+</div>
+
+<!-- Metric Cards -->
+<div class="row g-3 mb-4">
+    <div class="col-sm-6 col-xl-3">
+        <MetricCard Title="Active Customers" Value="@_activeCustomers.ToString()" Icon="bi-people-fill" Color="var(--brand-primary)" IsLoading="_loading" />
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <MetricCard Title="Active Formulas" Value="@_activeFormulas.ToString()" Icon="bi-flask" Color="#198754" IsLoading="_loading" />
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <MetricCard Title="Published Quotes" Value="@_publishedQuotes.ToString()" Icon="bi-check-circle-fill" Color="#0dcaf0" IsLoading="_loading" />
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <MetricCard Title="Draft Quotes" Value="@_draftQuotes.ToString()" Icon="bi-file-earmark-text" Color="var(--brand-accent)" IsLoading="_loading" />
+    </div>
+</div>
+
+<div class="row g-4">
+    <!-- Recent Quotes -->
+    <div class="col-lg-8">
+        <div class="card shadow-sm">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <span class="fw-semibold">Recent Quotes</span>
+                <a href="/quotes" class="btn btn-sm btn-outline-primary">View All</a>
+            </div>
+            <div class="card-body p-0">
+                @if (_loading)
+                {
+                    <div class="p-4 text-center"><LoadingSpinner /></div>
+                }
+                else if (_recentQuotes.Count == 0)
+                {
+                    <div class="p-4 text-center text-muted">No quotes yet. <a href="/quotes/new">Create your first quote.</a></div>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Formula</th>
+                                    <th>Customer</th>
+                                    <th>Effective Date</th>
+                                    <th>Status</th>
+                                    <th class="text-end">Final Price/Bundle</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var q in _recentQuotes)
+                                {
+                                    <tr>
+                                        <td>@q.FormulaName</td>
+                                        <td>@(q.CustomerName ?? "—")</td>
+                                        <td>@q.EffectiveDate.ToString("MMM d, yyyy")</td>
+                                        <td><StatusBadge Status="@q.Status.ToString()" /></td>
+                                        <td class="text-end fw-semibold">@q.FinalPricePerBundle.ToString("C2")</td>
+                                        <td class="text-end">
+                                            <a href="/quotes/@q.Id" class="btn btn-sm btn-outline-secondary">Open</a>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+
+    <!-- Activity Feed -->
+    <div class="col-lg-4">
+        <div class="card shadow-sm mb-4">
+            <div class="card-header fw-semibold">Activity Feed</div>
+            <div class="card-body p-0">
+                @if (_recentQuotes.Count == 0 && !_loading)
+                {
+                    <div class="p-3 text-muted small">No recent activity.</div>
+                }
+                else
+                {
+                    <ul class="list-group list-group-flush">
+                        @foreach (var q in _recentQuotes.Take(6))
+                        {
+                            <li class="list-group-item px-3 py-2">
+                                <div class="d-flex align-items-start gap-2">
+                                    <i class="bi bi-file-earmark-text text-primary mt-1"></i>
+                                    <div class="small">
+                                        <div class="fw-semibold">@q.FormulaName</div>
+                                        <div class="text-muted">@q.Status — @q.UpdatedAt.ToString("MMM d")</div>
+                                    </div>
+                                </div>
+                            </li>
+                        }
+                    </ul>
+                }
+            </div>
+        </div>
+
+        <!-- Power BI Placeholder -->
+        <div class="card shadow-sm">
+            <div class="card-header fw-semibold">Analytics Report</div>
+            <div class="card-body text-center py-5 text-muted">
+                <i class="bi bi-bar-chart-fill fs-1 d-block mb-2 text-secondary"></i>
+                <div class="small">Power BI report will appear here once configured in Settings.</div>
+                <a href="/analytics" class="btn btn-sm btn-outline-secondary mt-3">Analytics</a>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private bool _loading = true;
+    private int _activeCustomers;
+    private int _activeFormulas;
+    private int _publishedQuotes;
+    private int _draftQuotes;
+    private List<PricingRecordDto> _recentQuotes = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _loading = true;
+        try
+        {
+            var (customers, formulas, quotes) = await (
+                CustomerService.GetCustomersAsync(isActive: true),
+                FormulaService.GetFormulasAsync(isActive: true),
+                PricingService.GetPricingRecordsAsync(pageSize: 100)
+            ).WaitAll();
+
+            _activeCustomers = customers.Count;
+            _activeFormulas = formulas.Count;
+            _publishedQuotes = quotes.Count(q => q.Status == PricingRecordStatus.Published);
+            _draftQuotes = quotes.Count(q => q.Status == PricingRecordStatus.Draft);
+            _recentQuotes = [.. quotes.OrderByDescending(q => q.UpdatedAt).Take(10)];
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+}

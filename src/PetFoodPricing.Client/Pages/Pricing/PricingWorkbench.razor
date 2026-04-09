@@ -1,0 +1,543 @@
+@page "/quotes/new"
+@page "/quotes/{Id:int}"
+@attribute [Authorize]
+@inject IPricingService PricingService
+@inject IFormulaService FormulaService
+@inject ICustomerService CustomerService
+@inject ISkuService SkuService
+@inject IPackageFormatService PackageFormatService
+@inject NavigationManager Nav
+@inject IToastService Toast
+
+<PageTitle>@(Id == 0 ? "New Quote" : "Pricing Workbench") — Barrett Pet Nutrition</PageTitle>
+
+<div class="d-flex align-items-center gap-3 mb-4">
+    <a href="/quotes" class="btn btn-outline-secondary btn-sm">← Back</a>
+    <h1 class="h3 mb-0">@(Id == 0 ? "New Quote" : $"Quote #{Id}")</h1>
+    @if (_record?.Status == PricingRecordStatus.Published)
+    {
+        <span class="badge bg-success fs-6">Published</span>
+    }
+    else if (Id > 0)
+    {
+        <span class="badge bg-warning text-dark fs-6">Draft</span>
+    }
+</div>
+
+@if (_loading)
+{
+    <div class="p-5 text-center"><LoadingSpinner /></div>
+}
+else
+{
+    <div class="row g-4">
+        <!-- LEFT: Inputs -->
+        <div class="col-lg-6">
+            <div class="card shadow-sm h-100">
+                <div class="card-header fw-semibold">Inputs</div>
+                <div class="card-body">
+
+                    <!-- Formula / Customer / SKU -->
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Formula <span class="text-danger">*</span></label>
+                        <select class="form-select" @bind="_inputs.FormulaId" @bind:after="OnFormulaChanged"
+                                disabled="@IsPublished">
+                            <option value="0">— Select Formula —</option>
+                            @foreach (var f in _formulas)
+                            { <option value="@f.Id">@f.Name</option> }
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Customer</label>
+                        <select class="form-select" @bind="_inputs.CustomerId" disabled="@IsPublished">
+                            <option value="">— None —</option>
+                            @foreach (var c in _customers)
+                            { <option value="@c.Id">@c.Name</option> }
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">SKU / Package</label>
+                        <select class="form-select" @bind="_inputs.SKUId" @bind:after="OnSkuChanged" disabled="@IsPublished">
+                            <option value="">— None —</option>
+                            @foreach (var s in _filteredSkus)
+                            { <option value="@s.Id">@s.CustomerItemNumber — @s.PackageFormatName (@s.BagSizeLbs lbs × @s.BagsPerBundle)</option> }
+                        </select>
+                    </div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Effective Date <span class="text-danger">*</span></label>
+                            <input type="date" class="form-control"
+                                   value="@_inputs.EffectiveDate.ToString("yyyy-MM-dd")"
+                                   @oninput="e => { _inputs.EffectiveDate = DateOnly.Parse(e.Value!.ToString()!); }"
+                                   disabled="@IsPublished" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Type</label>
+                            <select class="form-select" @bind="_inputs.Type" disabled="@IsPublished">
+                                <option value="@PricingRecordType.Quote">Quote</option>
+                                <option value="@PricingRecordType.Cost">Cost</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <hr />
+
+                    <!-- Ingredient Costs -->
+                    <div class="section-header text-uppercase small fw-bold text-muted mb-2">Ingredient Costs</div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Ingredient Cost/lb</label>
+                            <div class="input-group">
+                                <span class="input-group-text">$</span>
+                                <input type="number" class="form-control" step="0.0001"
+                                       value="@_inputs.IngredientCostPerLb"
+                                       @oninput="e => OnInputChanged(e, v => _inputs.IngredientCostPerLb = v)"
+                                       disabled="@IsPublished" />
+                            </div>
+                            @if (_sourceIngredientCost.HasValue)
+                            {
+                                <div class="form-text">C5 source: @_sourceIngredientCost.Value.ToString("C4")</div>
+                            }
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Ingredient Markup %</label>
+                            <div class="input-group">
+                                <input type="number" class="form-control" step="0.1"
+                                       value="@_inputs.IngredientMarkupPct"
+                                       @oninput="e => OnInputChanged(e, v => _inputs.IngredientMarkupPct = v)"
+                                       disabled="@IsPublished" />
+                                <span class="input-group-text">%</span>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Yield Factor</label>
+                            <input type="number" class="form-control" step="0.01" min="0.01" max="1"
+                                   value="@_inputs.YieldFactor"
+                                   @oninput="e => OnInputChanged(e, v => _inputs.YieldFactor = v)"
+                                   disabled="@IsPublished" />
+                            <div class="form-text">Typical: 0.92</div>
+                        </div>
+                    </div>
+
+                    <hr />
+
+                    <!-- Conversion Costs -->
+                    <div class="section-header text-uppercase small fw-bold text-muted mb-2">Conversion Costs</div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Production Conv. Cost/lb</label>
+                            <div class="input-group">
+                                <span class="input-group-text">$</span>
+                                <input type="number" class="form-control" step="0.001"
+                                       value="@_inputs.ProductionConversionCostPerLb"
+                                       @oninput="e => OnInputChanged(e, v => _inputs.ProductionConversionCostPerLb = v)"
+                                       disabled="@IsPublished" />
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Pack Conv. Cost/lb</label>
+                            <div class="input-group">
+                                <span class="input-group-text">$</span>
+                                <input type="number" class="form-control" step="0.001"
+                                       value="@_inputs.PackConversionCostPerLb"
+                                       @oninput="e => OnInputChanged(e, v => _inputs.PackConversionCostPerLb = v)"
+                                       disabled="@IsPublished" />
+                            </div>
+                            <div class="form-text">Auto-filled from package format.</div>
+                        </div>
+                    </div>
+
+                    <hr />
+
+                    <!-- Package -->
+                    <div class="section-header text-uppercase small fw-bold text-muted mb-2">Package</div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Bag Size (lbs)</label>
+                            <input type="number" class="form-control" step="1"
+                                   value="@_inputs.BagSizeLbs"
+                                   @oninput="e => OnInputChanged(e, v => _inputs.BagSizeLbs = v)"
+                                   disabled="@IsPublished" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Bags/Bundle</label>
+                            <input type="number" class="form-control" step="1"
+                                   value="@_inputs.BagsPerBundle"
+                                   @oninput="e => OnInputChanged(e, v => _inputs.BagsPerBundle = (int)v)"
+                                   disabled="@IsPublished" />
+                        </div>
+                    </div>
+
+                    <hr />
+
+                    <!-- Volume -->
+                    <div class="section-header text-uppercase small fw-bold text-muted mb-2">Volume &amp; Discount</div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Run Rate (units/day)</label>
+                            <input type="number" class="form-control" step="1"
+                                   value="@_inputs.RunRatePerDay"
+                                   @oninput="e => OnInputChanged(e, v => _inputs.RunRatePerDay = v)"
+                                   disabled="@IsPublished" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Volume Discount %</label>
+                            <div class="input-group">
+                                <input type="number" class="form-control" step="0.1" min="0" max="100"
+                                       value="@_inputs.VolumeDiscountPct"
+                                       @oninput="e => OnInputChanged(e, v => _inputs.VolumeDiscountPct = v)"
+                                       disabled="@IsPublished" />
+                                <span class="input-group-text">%</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Notes -->
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Notes</label>
+                        <textarea class="form-control" rows="2" @bind="_inputs.Notes" disabled="@IsPublished"></textarea>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+        <!-- RIGHT: Live Outputs -->
+        <div class="col-lg-6">
+            <div class="card shadow-sm h-100">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <span class="fw-semibold">Live Calculation</span>
+                    @if (_calculating)
+                    {
+                        <span class="spinner-border spinner-border-sm text-primary"></span>
+                    }
+                </div>
+                <div class="card-body">
+                    <div class="calc-chain">
+                        <div class="calc-row">
+                            <span class="calc-label">Ingredient Cost/lb</span>
+                            <span class="calc-value">@_result.IngredientCostPerLb.ToString("C4")</span>
+                        </div>
+                        <div class="calc-row">
+                            <span class="calc-label">× Markup (@_inputs.IngredientMarkupPct.ToString("0.#")%)</span>
+                            <span class="calc-value text-muted">+@((_result.IngredientCostPerLb * _inputs.IngredientMarkupPct / 100).ToString("C4"))</span>
+                        </div>
+                        <div class="calc-row calc-subtotal">
+                            <span class="calc-label">= After Markup</span>
+                            <span class="calc-value">@_result.MarkedUpIngredientCost.ToString("C4")</span>
+                        </div>
+                        <div class="calc-row">
+                            <span class="calc-label">÷ Yield Factor (@_inputs.YieldFactor.ToString("P0"))</span>
+                            <span class="calc-value text-muted">÷@_inputs.YieldFactor.ToString("0.00")</span>
+                        </div>
+                        <div class="calc-row calc-subtotal">
+                            <span class="calc-label">= After Yield</span>
+                            <span class="calc-value">@_result.CostAfterYield.ToString("C4")</span>
+                        </div>
+                        <div class="calc-row">
+                            <span class="calc-label">+ Production Conv. Cost/lb</span>
+                            <span class="calc-value text-muted">+@_inputs.ProductionConversionCostPerLb.ToString("C4")</span>
+                        </div>
+                        <div class="calc-row">
+                            <span class="calc-label">+ Pack Conv. Cost/lb</span>
+                            <span class="calc-value text-muted">+@_inputs.PackConversionCostPerLb.ToString("C4")</span>
+                        </div>
+                        <div class="calc-row calc-total">
+                            <span class="calc-label">= Total Cost/lb</span>
+                            <span class="calc-value fw-bold">@_result.TotalCostPerLb.ToString("C4")</span>
+                        </div>
+                        <div class="calc-divider"></div>
+                        <div class="calc-row">
+                            <span class="calc-label">× Bag Size (@_inputs.BagSizeLbs lbs)</span>
+                            <span class="calc-value text-muted">×@_inputs.BagSizeLbs</span>
+                        </div>
+                        <div class="calc-row calc-total">
+                            <span class="calc-label">= Price/Bag</span>
+                            <span class="calc-value fw-bold">@_result.PricePerBag.ToString("C2")</span>
+                        </div>
+                        <div class="calc-divider"></div>
+                        <div class="calc-row">
+                            <span class="calc-label">× Bags/Bundle (@_inputs.BagsPerBundle)</span>
+                            <span class="calc-value text-muted">×@_inputs.BagsPerBundle</span>
+                        </div>
+                        <div class="calc-row calc-total">
+                            <span class="calc-label">= Price/Bundle</span>
+                            <span class="calc-value fw-bold">@_result.PricePerBundle.ToString("C2")</span>
+                        </div>
+                        <div class="calc-divider"></div>
+                        <div class="calc-row">
+                            <span class="calc-label">Volume Discount (@_inputs.VolumeDiscountPct.ToString("0.#")%)</span>
+                            <span class="calc-value text-danger">-@((_result.PricePerBundle * _inputs.VolumeDiscountPct / 100).ToString("C2"))</span>
+                        </div>
+                        <div class="calc-row calc-final">
+                            <span class="calc-label">= Final Price/Bundle</span>
+                            <span class="calc-value fw-bold text-accent">@_result.FinalPricePerBundle.ToString("C2")</span>
+                        </div>
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(_calcError))
+                    {
+                        <div class="alert alert-warning mt-3 small">@_calcError</div>
+                    }
+
+                    <!-- Actions -->
+                    @if (!IsPublished)
+                    {
+                        <div class="d-flex gap-2 mt-4 pt-3 border-top">
+                            <button class="btn btn-primary" @onclick="SaveDraft" disabled="@_saving">
+                                @if (_saving) { <span class="spinner-border spinner-border-sm me-1"></span> }
+                                <i class="bi bi-floppy me-1"></i> Save Draft
+                            </button>
+                            <button class="btn btn-success" @onclick="PublishRecord" disabled="@_saving || Id == 0">
+                                <i class="bi bi-check-circle me-1"></i> Publish
+                            </button>
+                            @if (Id > 0)
+                            {
+                                <button class="btn btn-outline-secondary" @onclick="CloneRecord">
+                                    <i class="bi bi-copy me-1"></i> Clone
+                                </button>
+                            }
+                        </div>
+                        @if (Id == 0)
+                        {
+                            <div class="form-text mt-1">Save as draft first, then publish.</div>
+                        }
+                    }
+                    else
+                    {
+                        <div class="d-flex gap-2 mt-4 pt-3 border-top">
+                            <button class="btn btn-outline-secondary" @onclick="CloneRecord">
+                                <i class="bi bi-copy me-1"></i> Clone as New Draft
+                            </button>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [SupplyParameterFromQuery] public int? FormulaId { get; set; }
+    [SupplyParameterFromQuery] public int? CustomerId { get; set; }
+
+    private bool _loading = true;
+    private bool _saving;
+    private bool _calculating;
+    private string? _calcError;
+    private PricingRecordDto? _record;
+    private PricingCalculationRequestDto _inputs = new()
+    {
+        EffectiveDate = DateOnly.FromDateTime(DateTime.Today),
+        YieldFactor = 0.92m,
+        IngredientMarkupPct = 15,
+        BagSizeLbs = 30,
+        BagsPerBundle = 1,
+        ProductionConversionCostPerLb = 0.25m
+    };
+    private PricingCalculationResultDto _result = new();
+    private decimal? _sourceIngredientCost;
+    private System.Threading.CancellationTokenSource _debounce = new();
+
+    private List<FormulaDto> _formulas = [];
+    private List<CustomerDto> _customers = [];
+    private List<SkuDto> _allSkus = [];
+    private List<SkuDto> _filteredSkus = [];
+
+    private bool IsPublished => _record?.Status == PricingRecordStatus.Published;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _loading = true;
+        var (formulas, customers, skus) = await (
+            FormulaService.GetFormulasAsync(isActive: true),
+            CustomerService.GetCustomersAsync(isActive: true),
+            SkuService.GetSkusAsync(isActive: true)
+        ).WaitAll();
+        _formulas = formulas;
+        _customers = customers;
+        _allSkus = skus;
+
+        if (Id > 0)
+        {
+            _record = await PricingService.GetPricingRecordAsync(Id);
+            if (_record is not null) MapRecordToInputs(_record);
+        }
+        else
+        {
+            if (FormulaId.HasValue) _inputs.FormulaId = FormulaId.Value;
+            if (CustomerId.HasValue) _inputs.CustomerId = CustomerId.Value;
+        }
+
+        FilterSkus();
+        await RecalculateAsync();
+        _loading = false;
+    }
+
+    private void MapRecordToInputs(PricingRecordDto r)
+    {
+        _inputs = new PricingCalculationRequestDto
+        {
+            FormulaId = r.FormulaId,
+            SKUId = r.SKUId,
+            CustomerId = r.CustomerId,
+            EffectiveDate = r.EffectiveDate,
+            Type = r.Type,
+            Notes = r.Notes,
+            IngredientCostPerLb = r.IngredientCostPerLb,
+            IngredientMarkupPct = r.IngredientMarkupPct,
+            ProductionConversionCostPerLb = r.ProductionConversionCostPerLb,
+            PackConversionCostPerLb = r.PackConversionCostPerLb,
+            YieldFactor = r.YieldFactor,
+            BagSizeLbs = r.BagSizeLbs,
+            BagsPerBundle = r.BagsPerBundle,
+            RunRatePerDay = r.RunRatePerDay,
+            VolumeDiscountPct = r.VolumeDiscountPct
+        };
+    }
+
+    private void FilterSkus()
+    {
+        _filteredSkus = _inputs.FormulaId > 0
+            ? _allSkus.Where(s => s.FormulaId == _inputs.FormulaId).ToList()
+            : _allSkus;
+    }
+
+    private async Task OnFormulaChanged()
+    {
+        var formula = _formulas.FirstOrDefault(f => f.Id == _inputs.FormulaId);
+        if (formula is not null)
+        {
+            _sourceIngredientCost = formula.IngredientCostPerLb;
+            _inputs.IngredientCostPerLb = formula.IngredientCostPerLb;
+            _inputs.YieldFactor = formula.YieldFactor;
+        }
+        FilterSkus();
+        _inputs.SKUId = null;
+        await RecalculateAsync();
+    }
+
+    private async Task OnSkuChanged()
+    {
+        if (_inputs.SKUId.HasValue)
+        {
+            var sku = _filteredSkus.FirstOrDefault(s => s.Id == _inputs.SKUId.Value);
+            if (sku is not null)
+            {
+                _inputs.BagSizeLbs = sku.BagSizeLbs;
+                _inputs.BagsPerBundle = sku.BagsPerBundle;
+                var fmt = await PackageFormatService.GetPackageFormatAsync(sku.PackageFormatId);
+                if (fmt is not null) _inputs.PackConversionCostPerLb = fmt.PackConversionCostPerLb;
+            }
+        }
+        await RecalculateAsync();
+    }
+
+    private void OnInputChanged(ChangeEventArgs e, Action<decimal> setter)
+    {
+        if (decimal.TryParse(e.Value?.ToString(), out var v)) setter(v);
+        _ = DebounceRecalculate();
+    }
+
+    private async Task DebounceRecalculate()
+    {
+        _debounce.Cancel();
+        _debounce = new System.Threading.CancellationTokenSource();
+        try
+        {
+            await Task.Delay(300, _debounce.Token);
+            await RecalculateAsync();
+        }
+        catch (TaskCanceledException) { }
+    }
+
+    private async Task RecalculateAsync()
+    {
+        _calculating = true;
+        _calcError = null;
+        StateHasChanged();
+        try
+        {
+            var result = await PricingService.CalculateAsync(_inputs);
+            if (result is not null) _result = result;
+        }
+        catch (Exception ex)
+        {
+            _calcError = $"Calculation error: {ex.Message}";
+        }
+        finally { _calculating = false; StateHasChanged(); }
+    }
+
+    private async Task SaveDraft()
+    {
+        _saving = true;
+        // Sync outputs from result into inputs DTO before save
+        var dto = BuildDto();
+        try
+        {
+            if (Id == 0)
+            {
+                var created = await PricingService.CreateDraftAsync(dto);
+                if (created is not null)
+                {
+                    Toast.ShowSuccess("Draft saved.");
+                    Nav.NavigateTo($"/quotes/{created.Id}", replace: true);
+                }
+                else Toast.ShowError("Failed to save draft.");
+            }
+            else
+            {
+                var ok = await PricingService.UpdateDraftAsync(Id, dto);
+                if (ok) Toast.ShowSuccess("Draft updated.");
+                else Toast.ShowError("Failed to update draft.");
+            }
+        }
+        finally { _saving = false; }
+    }
+
+    private async Task PublishRecord()
+    {
+        if (Id == 0) return;
+        var ok = await PricingService.PublishAsync(Id);
+        if (ok)
+        {
+            Toast.ShowSuccess("Published.");
+            _record = await PricingService.GetPricingRecordAsync(Id);
+        }
+        else Toast.ShowError("Failed to publish — check for a conflicting effective date.");
+    }
+
+    private async Task CloneRecord()
+    {
+        if (Id == 0) return;
+        var cloned = await PricingService.CloneAsync(Id);
+        if (cloned is not null) { Toast.ShowSuccess("Cloned as new draft."); Nav.NavigateTo($"/quotes/{cloned.Id}"); }
+        else Toast.ShowError("Failed to clone.");
+    }
+
+    private PricingRecordDto BuildDto() => new()
+    {
+        Id = Id,
+        FormulaId = _inputs.FormulaId,
+        SKUId = _inputs.SKUId,
+        CustomerId = _inputs.CustomerId,
+        Type = _inputs.Type,
+        Status = PricingRecordStatus.Draft,
+        EffectiveDate = _inputs.EffectiveDate,
+        Notes = _inputs.Notes,
+        IngredientCostPerLb = _inputs.IngredientCostPerLb,
+        IngredientMarkupPct = _inputs.IngredientMarkupPct,
+        ProductionConversionCostPerLb = _inputs.ProductionConversionCostPerLb,
+        PackConversionCostPerLb = _inputs.PackConversionCostPerLb,
+        YieldFactor = _inputs.YieldFactor,
+        BagSizeLbs = _inputs.BagSizeLbs,
+        BagsPerBundle = _inputs.BagsPerBundle,
+        RunRatePerDay = _inputs.RunRatePerDay,
+        VolumeDiscountPct = _inputs.VolumeDiscountPct,
+        TotalCostPerLb = _result.TotalCostPerLb,
+        PricePerBag = _result.PricePerBag,
+        PricePerBundle = _result.PricePerBundle,
+        FinalPricePerBundle = _result.FinalPricePerBundle
+    };
+}

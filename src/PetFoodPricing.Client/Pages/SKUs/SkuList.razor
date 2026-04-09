@@ -1,0 +1,224 @@
+@page "/skus"
+@attribute [Authorize]
+@inject ISkuService SkuService
+@inject IFormulaService FormulaService
+@inject ICustomerService CustomerService
+@inject IPackageFormatService PackageFormatService
+@inject IToastService Toast
+
+<PageTitle>SKUs — Barrett Pet Nutrition</PageTitle>
+
+<div class="page-header d-flex justify-content-between align-items-center mb-4">
+    <h1 class="h3 mb-0">SKUs</h1>
+    <button class="btn btn-primary" @onclick="ShowCreateModal">
+        <i class="bi bi-plus-lg me-1"></i> Add SKU
+    </button>
+</div>
+
+<!-- Filters -->
+<div class="card shadow-sm mb-4">
+    <div class="card-body">
+        <div class="row g-2">
+            <div class="col-md-4">
+                <label class="form-label small fw-semibold">Formula</label>
+                <select class="form-select" @bind="_formulaFilter" @bind:after="LoadSkus">
+                    <option value="">All Formulas</option>
+                    @foreach (var f in _formulas)
+                    { <option value="@f.Id">@f.Name</option> }
+                </select>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label small fw-semibold">Customer</label>
+                <select class="form-select" @bind="_customerFilter" @bind:after="LoadSkus">
+                    <option value="">All Customers</option>
+                    @foreach (var c in _customers)
+                    { <option value="@c.Id">@c.Name</option> }
+                </select>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-body p-0">
+        @if (_loading)
+        {
+            <div class="p-5 text-center"><LoadingSpinner /></div>
+        }
+        else if (_skus.Count == 0)
+        {
+            <div class="p-4 text-center text-muted">No SKUs found.</div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-hover mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Customer Item #</th>
+                            <th>Formula</th>
+                            <th>Package Format</th>
+                            <th>Customer</th>
+                            <th>Active</th>
+                            <th class="text-end">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var s in _skus)
+                        {
+                            <tr>
+                                <td class="fw-semibold">@s.CustomerItemNumber</td>
+                                <td>@s.FormulaName</td>
+                                <td>@s.PackageFormatName (@s.BagSizeLbs lbs × @s.BagsPerBundle bags)</td>
+                                <td>@(s.CustomerName ?? "—")</td>
+                                <td><span class="badge @(s.IsActive ? "bg-success" : "bg-secondary")">@(s.IsActive ? "Active" : "Inactive")</span></td>
+                                <td class="text-end">
+                                    <button class="btn btn-sm btn-outline-secondary me-1" @onclick="() => ShowEditModal(s)">Edit</button>
+                                    <button class="btn btn-sm btn-outline-danger" @onclick="() => ConfirmDelete(s)">Delete</button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+</div>
+
+<!-- Create/Edit Modal -->
+@if (_showModal)
+{
+    <div class="modal show d-block" tabindex="-1" style="background:rgba(0,0,0,.4)">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">@(_editModel.Id == 0 ? "Add SKU" : "Edit SKU")</h5>
+                    <button type="button" class="btn-close" @onclick="CloseModal"></button>
+                </div>
+                <div class="modal-body">
+                    <EditForm Model="_editModel" OnValidSubmit="SaveSku">
+                        <DataAnnotationsValidator />
+                        <ValidationSummary class="alert alert-danger" />
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Customer Item Number <span class="text-danger">*</span></label>
+                            <InputText class="form-control" @bind-Value="_editModel.CustomerItemNumber" />
+                            <ValidationMessage For="() => _editModel.CustomerItemNumber" />
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Formula <span class="text-danger">*</span></label>
+                            <InputSelect class="form-select" @bind-Value="_editModel.FormulaId">
+                                <option value="0">— Select Formula —</option>
+                                @foreach (var f in _formulas)
+                                { <option value="@f.Id">@f.Name</option> }
+                            </InputSelect>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Package Format <span class="text-danger">*</span></label>
+                            <InputSelect class="form-select" @bind-Value="_editModel.PackageFormatId">
+                                <option value="0">— Select Package —</option>
+                                @foreach (var p in _packageFormats)
+                                { <option value="@p.Id">@p.Name (@p.BagSizeLbs lbs × @p.BagsPerBundle)</option> }
+                            </InputSelect>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Customer</label>
+                            <InputSelect class="form-select" @bind-Value="_editModel.CustomerId">
+                                <option value="">— None —</option>
+                                @foreach (var c in _customers)
+                                { <option value="@c.Id">@c.Name</option> }
+                            </InputSelect>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Description</label>
+                            <InputText class="form-control" @bind-Value="_editModel.Description" />
+                        </div>
+                        <div class="modal-footer px-0 pb-0">
+                            <button type="button" class="btn btn-outline-secondary" @onclick="CloseModal">Cancel</button>
+                            <button type="submit" class="btn btn-primary" disabled="@_saving">
+                                @if (_saving) { <span class="spinner-border spinner-border-sm me-1"></span> } Save
+                            </button>
+                        </div>
+                    </EditForm>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_deleteTarget is not null)
+{
+    <ConfirmDialog Title="Deactivate SKU"
+                   Message=@($"Deactivate SKU <strong>{_deleteTarget.CustomerItemNumber}</strong>?")
+                   OnConfirm="ExecuteDelete"
+                   OnCancel="() => _deleteTarget = null" />
+}
+
+@code {
+    private bool _loading = true;
+    private bool _saving;
+    private bool _showModal;
+    private string _formulaFilter = "";
+    private string _customerFilter = "";
+    private List<SkuDto> _skus = [];
+    private List<FormulaDto> _formulas = [];
+    private List<CustomerDto> _customers = [];
+    private List<PackageFormatDto> _packageFormats = [];
+    private SkuDto _editModel = new();
+    private SkuDto? _deleteTarget;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var (formulas, customers, packages) = await (
+            FormulaService.GetFormulasAsync(isActive: true),
+            CustomerService.GetCustomersAsync(isActive: true),
+            PackageFormatService.GetPackageFormatsAsync(isActive: true)
+        ).WaitAll();
+        _formulas = formulas;
+        _customers = customers;
+        _packageFormats = packages;
+        await LoadSkus();
+    }
+
+    private async Task LoadSkus()
+    {
+        _loading = true;
+        int? fid = int.TryParse(_formulaFilter, out var f) ? f : null;
+        int? cid = int.TryParse(_customerFilter, out var c) ? c : null;
+        _skus = await SkuService.GetSkusAsync(formulaId: fid, customerId: cid);
+        _loading = false;
+    }
+
+    private void ShowCreateModal() { _editModel = new SkuDto(); _showModal = true; }
+    private void ShowEditModal(SkuDto s) { _editModel = s with { }; _showModal = true; }
+    private void CloseModal() => _showModal = false;
+
+    private async Task SaveSku()
+    {
+        _saving = true;
+        bool ok;
+        if (_editModel.Id == 0)
+        {
+            var created = await SkuService.CreateSkuAsync(_editModel);
+            ok = created is not null;
+            if (ok) Toast.ShowSuccess("SKU created.");
+        }
+        else
+        {
+            ok = await SkuService.UpdateSkuAsync(_editModel.Id, _editModel);
+            if (ok) Toast.ShowSuccess("SKU updated.");
+        }
+        if (!ok) Toast.ShowError("Failed to save SKU.");
+        else { CloseModal(); await LoadSkus(); }
+        _saving = false;
+    }
+
+    private void ConfirmDelete(SkuDto s) => _deleteTarget = s;
+    private async Task ExecuteDelete()
+    {
+        if (_deleteTarget is null) return;
+        var ok = await SkuService.DeleteSkuAsync(_deleteTarget.Id);
+        if (ok) { Toast.ShowSuccess("SKU deactivated."); await LoadSkus(); }
+        else Toast.ShowError("Failed to deactivate SKU.");
+        _deleteTarget = null;
+    }
+}

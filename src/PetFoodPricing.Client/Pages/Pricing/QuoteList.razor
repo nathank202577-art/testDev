@@ -1,0 +1,196 @@
+@page "/quotes"
+@attribute [Authorize]
+@inject IPricingService PricingService
+@inject IFormulaService FormulaService
+@inject ICustomerService CustomerService
+@inject NavigationManager Nav
+@inject IToastService Toast
+
+<PageTitle>Quotes — Barrett Pet Nutrition</PageTitle>
+
+<div class="page-header d-flex justify-content-between align-items-center mb-4">
+    <h1 class="h3 mb-0">Quotes &amp; Pricing Records</h1>
+    <a href="/quotes/new" class="btn btn-primary">
+        <i class="bi bi-plus-lg me-1"></i> New Quote
+    </a>
+</div>
+
+<!-- Filters -->
+<div class="card shadow-sm mb-4">
+    <div class="card-body">
+        <div class="row g-2 align-items-end">
+            <div class="col-md-3">
+                <label class="form-label small fw-semibold">Formula</label>
+                <select class="form-select" @bind="_formulaFilter" @bind:after="Load">
+                    <option value="">All Formulas</option>
+                    @foreach (var f in _formulas)
+                    { <option value="@f.Id">@f.Name</option> }
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label small fw-semibold">Customer</label>
+                <select class="form-select" @bind="_customerFilter" @bind:after="Load">
+                    <option value="">All Customers</option>
+                    @foreach (var c in _customers)
+                    { <option value="@c.Id">@c.Name</option> }
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold">Type</label>
+                <select class="form-select" @bind="_typeFilter" @bind:after="Load">
+                    <option value="">All</option>
+                    <option value="Quote">Quote</option>
+                    <option value="Cost">Cost</option>
+                </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small fw-semibold">Status</label>
+                <select class="form-select" @bind="_statusFilter" @bind:after="Load">
+                    <option value="">All</option>
+                    <option value="Draft">Draft</option>
+                    <option value="Published">Published</option>
+                </select>
+            </div>
+            <div class="col-md-2">
+                <button class="btn btn-outline-secondary w-100" @onclick="ClearFilters">Clear</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card shadow-sm">
+    <div class="card-body p-0">
+        @if (_loading)
+        {
+            <div class="p-5 text-center"><LoadingSpinner /></div>
+        }
+        else if (_records.Count == 0)
+        {
+            <div class="p-4 text-center text-muted">No records found. <a href="/quotes/new">Create a quote.</a></div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-hover mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Formula</th>
+                            <th>Customer</th>
+                            <th>Effective Date</th>
+                            <th>Type</th>
+                            <th>Status</th>
+                            <th class="text-end">Total Cost/lb</th>
+                            <th class="text-end">Final Price/Bundle</th>
+                            <th class="text-end">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in _records)
+                        {
+                            <tr>
+                                <td><a href="/quotes/@r.Id" class="fw-semibold text-decoration-none">@r.FormulaName</a></td>
+                                <td>@(r.CustomerName ?? "—")</td>
+                                <td>@r.EffectiveDate.ToString("MMM d, yyyy")</td>
+                                <td><span class="badge bg-info text-dark">@r.Type</span></td>
+                                <td><StatusBadge Status="@r.Status.ToString()" /></td>
+                                <td class="text-end">@r.TotalCostPerLb.ToString("C4")</td>
+                                <td class="text-end fw-semibold">@r.FinalPricePerBundle.ToString("C2")</td>
+                                <td class="text-end">
+                                    <div class="btn-group btn-group-sm">
+                                        <a href="/quotes/@r.Id" class="btn btn-outline-primary">Open</a>
+                                        <button class="btn btn-outline-secondary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown"></button>
+                                        <ul class="dropdown-menu dropdown-menu-end">
+                                            @if (r.Status == PricingRecordStatus.Draft)
+                                            {
+                                                <li><button class="dropdown-item" @onclick="() => Publish(r)"><i class="bi bi-check-circle me-2"></i>Publish</button></li>
+                                            }
+                                            <li><button class="dropdown-item" @onclick="() => Clone(r)"><i class="bi bi-copy me-2"></i>Clone</button></li>
+                                            <li><hr class="dropdown-divider" /></li>
+                                            @if (r.Status == PricingRecordStatus.Draft)
+                                            {
+                                                <li><button class="dropdown-item text-danger" @onclick="() => ConfirmDelete(r)"><i class="bi bi-trash me-2"></i>Delete</button></li>
+                                            }
+                                        </ul>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+</div>
+
+@if (_deleteTarget is not null)
+{
+    <ConfirmDialog Title="Delete Draft"
+                   Message=@($"Permanently delete this draft for <strong>{_deleteTarget.FormulaName}</strong>?")
+                   OnConfirm="ExecuteDelete"
+                   OnCancel="() => _deleteTarget = null" />
+}
+
+@code {
+    private bool _loading = true;
+    private string _formulaFilter = "";
+    private string _customerFilter = "";
+    private string _typeFilter = "";
+    private string _statusFilter = "";
+    private List<PricingRecordDto> _records = [];
+    private List<FormulaDto> _formulas = [];
+    private List<CustomerDto> _customers = [];
+    private PricingRecordDto? _deleteTarget;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var (formulas, customers) = await (
+            FormulaService.GetFormulasAsync(isActive: true),
+            CustomerService.GetCustomersAsync(isActive: true)
+        ).WaitAll();
+        _formulas = formulas;
+        _customers = customers;
+        await Load();
+    }
+
+    private async Task Load()
+    {
+        _loading = true;
+        int? fid = int.TryParse(_formulaFilter, out var f) ? f : null;
+        int? cid = int.TryParse(_customerFilter, out var c) ? c : null;
+        _records = await PricingService.GetPricingRecordsAsync(
+            formulaId: fid, customerId: cid,
+            type: string.IsNullOrEmpty(_typeFilter) ? null : _typeFilter,
+            status: string.IsNullOrEmpty(_statusFilter) ? null : _statusFilter);
+        _loading = false;
+    }
+
+    private void ClearFilters()
+    {
+        _formulaFilter = _customerFilter = _typeFilter = _statusFilter = "";
+        _ = Load();
+    }
+
+    private async Task Publish(PricingRecordDto r)
+    {
+        var ok = await PricingService.PublishAsync(r.Id);
+        if (ok) { Toast.ShowSuccess("Published."); await Load(); }
+        else Toast.ShowError("Failed to publish — check for conflicting effective dates.");
+    }
+
+    private async Task Clone(PricingRecordDto r)
+    {
+        var cloned = await PricingService.CloneAsync(r.Id);
+        if (cloned is not null) { Toast.ShowSuccess("Cloned as new draft."); Nav.NavigateTo($"/quotes/{cloned.Id}"); }
+        else Toast.ShowError("Failed to clone.");
+    }
+
+    private void ConfirmDelete(PricingRecordDto r) => _deleteTarget = r;
+    private async Task ExecuteDelete()
+    {
+        if (_deleteTarget is null) return;
+        var ok = await PricingService.DeleteDraftAsync(_deleteTarget.Id);
+        if (ok) { Toast.ShowSuccess("Draft deleted."); await Load(); }
+        else Toast.ShowError("Failed to delete.");
+        _deleteTarget = null;
+    }
+}

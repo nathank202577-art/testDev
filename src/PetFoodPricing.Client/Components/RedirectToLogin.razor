@@ -1,0 +1,12 @@
+@inject NavigationManager NavigationManager
+@inject IConfiguration Configuration
+
+@code {
+    protected override void OnInitialized()
+    {
+        var returnUrl = Uri.EscapeDataString(NavigationManager.Uri);
+        NavigationManager.NavigateTo(
+            $"authentication/login?returnUrl={returnUrl}",
+            forceLoad: false);
+    }
+}

@@ -1,0 +1,290 @@
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    exclude:
+      - infra/**
+      - pipelines/infrastructure.yml
+      - '*.md'
+
+parameters:
+  - name: environment
+    displayName: Deploy to Environment
+    type: string
+    default: dev
+    values:
+      - dev
+      - staging
+      - prod
+
+variables:
+  - group: petfoodpricing-${{ parameters.environment }}
+  - name: imageTag
+    value: $(Build.BuildId)
+  - name: serverImageName
+    value: petfoodpricing-server
+  - name: clientImageName
+    value: petfoodpricing-client
+  - name: dotnetVersion
+    value: '10.0.x'
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  # ─── BUILD & TEST ────────────────────────────────────────────────────────────
+  - stage: Build
+    displayName: Build & Test
+    jobs:
+      - job: Build
+        displayName: Build, Test & Push Images
+        steps:
+          - task: UseDotNet@2
+            displayName: Install .NET $(dotnetVersion)
+            inputs:
+              packageType: sdk
+              version: $(dotnetVersion)
+
+          - script: dotnet restore PetFoodPricing.sln
+            displayName: Restore
+
+          - script: dotnet build PetFoodPricing.sln --no-restore -c Release /warnaserror:CS0618,CS0219
+            displayName: Build
+
+          - script: |
+              dotnet test PetFoodPricing.sln \
+                --no-build -c Release \
+                --logger trx \
+                --results-directory $(Agent.TempDirectory)/TestResults \
+                /p:CollectCoverage=true \
+                /p:CoverletOutputFormat=cobertura \
+                /p:CoverletOutput=$(Agent.TempDirectory)/coverage/
+            displayName: Test
+
+          - task: PublishTestResults@2
+            displayName: Publish Test Results
+            condition: always()
+            inputs:
+              testResultsFormat: VSTest
+              testResultsFiles: '$(Agent.TempDirectory)/TestResults/*.trx'
+              failTaskOnFailedTests: true
+
+          - task: PublishCodeCoverageResults@1
+            displayName: Publish Code Coverage
+            condition: always()
+            inputs:
+              codeCoverageTool: Cobertura
+              summaryFileLocation: $(Agent.TempDirectory)/coverage/coverage.cobertura.xml
+
+          - script: |
+              dotnet list PetFoodPricing.sln package --vulnerable --include-transitive 2>&1 | tee $(Agent.TempDirectory)/vuln-scan.txt
+              if grep -q "has the following vulnerable packages" $(Agent.TempDirectory)/vuln-scan.txt; then
+                echo "##vso[task.logissue type=warning]Vulnerable packages detected. Review vuln-scan.txt artifact."
+              fi
+            displayName: Security Scan (Vulnerable Packages)
+
+          - task: PublishBuildArtifacts@1
+            displayName: Publish Vuln Scan
+            condition: always()
+            inputs:
+              PathtoPublish: $(Agent.TempDirectory)/vuln-scan.txt
+              ArtifactName: security-scan
+
+          # Docker build & push — Server
+          - task: Docker@2
+            displayName: Build Server Image
+            inputs:
+              containerRegistry: $(CONTAINER_REGISTRY_SERVICE_CONNECTION)
+              repository: $(serverImageName)
+              command: build
+              Dockerfile: src/PetFoodPricing.Server/Dockerfile
+              buildContext: .
+              tags: |
+                $(imageTag)
+                latest
+
+          - task: Docker@2
+            displayName: Push Server Image
+            inputs:
+              containerRegistry: $(CONTAINER_REGISTRY_SERVICE_CONNECTION)
+              repository: $(serverImageName)
+              command: push
+              tags: |
+                $(imageTag)
+                latest
+
+          # Docker build & push — Client
+          - task: Docker@2
+            displayName: Build Client Image
+            inputs:
+              containerRegistry: $(CONTAINER_REGISTRY_SERVICE_CONNECTION)
+              repository: $(clientImageName)
+              command: build
+              Dockerfile: src/PetFoodPricing.Client/Dockerfile
+              buildContext: .
+              tags: |
+                $(imageTag)
+                latest
+
+          - task: Docker@2
+            displayName: Push Client Image
+            inputs:
+              containerRegistry: $(CONTAINER_REGISTRY_SERVICE_CONNECTION)
+              repository: $(clientImageName)
+              command: push
+              tags: |
+                $(imageTag)
+                latest
+
+  # ─── DEPLOY DEV ──────────────────────────────────────────────────────────────
+  - stage: Deploy_Dev
+    displayName: Deploy to Dev
+    dependsOn: Build
+    condition: succeeded()
+    variables:
+      - group: petfoodpricing-dev
+    jobs:
+      - deployment: Deploy
+        displayName: Deploy Dev
+        environment: petfoodpricing-dev
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: AzureCLI@2
+                  displayName: Update API Container App
+                  inputs:
+                    azureSubscription: $(ARM_SERVICE_CONNECTION)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      az containerapp update \
+                        --name $(API_CONTAINER_APP_NAME) \
+                        --resource-group $(RESOURCE_GROUP) \
+                        --image $(ACR_LOGIN_SERVER)/$(serverImageName):$(imageTag)
+
+                - task: AzureCLI@2
+                  displayName: Update Client Container App
+                  inputs:
+                    azureSubscription: $(ARM_SERVICE_CONNECTION)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      az containerapp update \
+                        --name $(CLIENT_CONTAINER_APP_NAME) \
+                        --resource-group $(RESOURCE_GROUP) \
+                        --image $(ACR_LOGIN_SERVER)/$(clientImageName):$(imageTag)
+
+                - task: AzureCLI@2
+                  displayName: Run EF Core Migrations
+                  inputs:
+                    azureSubscription: $(ARM_SERVICE_CONNECTION)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      az containerapp job create \
+                        --name migrate-job-$(Build.BuildId) \
+                        --resource-group $(RESOURCE_GROUP) \
+                        --environment $(CONTAINER_APP_ENV_NAME) \
+                        --trigger-type Manual \
+                        --replica-timeout 300 \
+                        --image $(ACR_LOGIN_SERVER)/$(serverImageName):$(imageTag) \
+                        --command "dotnet" "PetFoodPricing.Server.dll" "--migrate-only" || true
+
+                - script: |
+                    sleep 30
+                    STATUS=$(curl -s -o /dev/null -w "%{http_code}" https://$(API_FQDN)/health)
+                    echo "Health check status: $STATUS"
+                    if [ "$STATUS" != "200" ]; then exit 1; fi
+                  displayName: Smoke Test (Health Check)
+
+  # ─── DEPLOY STAGING ───────────────────────────────────────────────────────────
+  - stage: Deploy_Staging
+    displayName: Deploy to Staging
+    dependsOn: Deploy_Dev
+    condition: and(succeeded(), ne('${{ parameters.environment }}', 'dev'))
+    variables:
+      - group: petfoodpricing-staging
+    jobs:
+      - deployment: Deploy
+        displayName: Deploy Staging
+        environment: petfoodpricing-staging
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: AzureCLI@2
+                  displayName: Update API Container App (Staging)
+                  inputs:
+                    azureSubscription: $(ARM_SERVICE_CONNECTION)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      az containerapp update \
+                        --name $(API_CONTAINER_APP_NAME) \
+                        --resource-group $(RESOURCE_GROUP) \
+                        --image $(ACR_LOGIN_SERVER)/$(serverImageName):$(imageTag)
+
+                - task: AzureCLI@2
+                  displayName: Update Client Container App (Staging)
+                  inputs:
+                    azureSubscription: $(ARM_SERVICE_CONNECTION)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      az containerapp update \
+                        --name $(CLIENT_CONTAINER_APP_NAME) \
+                        --resource-group $(RESOURCE_GROUP) \
+                        --image $(ACR_LOGIN_SERVER)/$(clientImageName):$(imageTag)
+
+                - script: |
+                    sleep 30
+                    STATUS=$(curl -s -o /dev/null -w "%{http_code}" https://$(API_FQDN)/health)
+                    [ "$STATUS" == "200" ] || exit 1
+                  displayName: Smoke Test
+
+  # ─── DEPLOY PROD ──────────────────────────────────────────────────────────────
+  - stage: Deploy_Prod
+    displayName: Deploy to Production
+    dependsOn: Deploy_Staging
+    condition: and(succeeded(), eq('${{ parameters.environment }}', 'prod'))
+    variables:
+      - group: petfoodpricing-prod
+    jobs:
+      - deployment: Deploy
+        displayName: Deploy Production
+        environment: petfoodpricing-prod
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: AzureCLI@2
+                  displayName: Update API Container App (Prod)
+                  inputs:
+                    azureSubscription: $(ARM_SERVICE_CONNECTION)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      az containerapp update \
+                        --name $(API_CONTAINER_APP_NAME) \
+                        --resource-group $(RESOURCE_GROUP) \
+                        --image $(ACR_LOGIN_SERVER)/$(serverImageName):$(imageTag)
+
+                - task: AzureCLI@2
+                  displayName: Update Client Container App (Prod)
+                  inputs:
+                    azureSubscription: $(ARM_SERVICE_CONNECTION)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      az containerapp update \
+                        --name $(CLIENT_CONTAINER_APP_NAME) \
+                        --resource-group $(RESOURCE_GROUP) \
+                        --image $(ACR_LOGIN_SERVER)/$(clientImageName):$(imageTag)
+
+                - script: |
+                    sleep 30
+                    STATUS=$(curl -s -o /dev/null -w "%{http_code}" https://$(API_FQDN)/health)
+                    [ "$STATUS" == "200" ] || exit 1
+                  displayName: Post-Deployment Health Validation

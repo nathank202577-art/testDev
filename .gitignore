@@ -1,0 +1,82 @@
+# .NET build output
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.vscode/
+!.vscode/settings.json
+.idea/
+
+# NuGet
+*.nupkg
+*.snupkg
+packages/
+project.lock.json
+project.fragment.lock.json
+artifacts/
+
+# Test results
+TestResults/
+coverage/
+*.trx
+*.coverage
+*.coveragexml
+
+# Publish output
+publish/
+
+# dotnet publish
+**/Properties/PublishProfiles/
+
+# Rider
+.idea/
+*.sln.iml
+
+# User-specific files
+*.rsuser
+*.DS_Store
+
+# Terraform
+**/.terraform/
+**/.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+# Keep example var files, ignore actual ones
+*.tfvars
+!*.tfvars.example
+
+# Secrets / config overrides
+appsettings.*.json
+!appsettings.json
+!appsettings.Development.json
+.env
+.env.*
+secrets.json
+**/*secrets*.json
+
+# Docker
+.dockerignore
+
+# Azure
+*.pubxml
+*.PublishSettings
+local.settings.json
+
+# Node (if any tooling)
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# Logs
+*.log
+logs/

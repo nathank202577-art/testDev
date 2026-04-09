@@ -1,0 +1,124 @@
+@inject ICustomerService CustomerService
+@inject IToastService Toast
+
+<div class="logo-upload-section mb-4">
+    @if (!string.IsNullOrEmpty(CurrentLogoUrl))
+    {
+        <div class="d-flex align-items-center gap-3 mb-2">
+            <img src="@CurrentLogoUrl" alt="Customer logo" class="customer-logo-thumb" />
+            <div>
+                <div class="fw-semibold small">Current Logo</div>
+                <button class="btn btn-sm btn-outline-danger mt-1" @onclick="DeleteLogo" disabled="@_uploading">
+                    <i class="bi bi-trash me-1"></i> Remove Logo
+                </button>
+            </div>
+        </div>
+    }
+
+    <div class="logo-drop-zone @(_dragging ? "dragging" : "")"
+         @ondragenter="() => _dragging = true"
+         @ondragleave="() => _dragging = false"
+         @ondrop="HandleDrop"
+         @ondragover:preventDefault="true">
+        <InputFile accept=".png,.jpg,.jpeg,.svg" OnChange="HandleFileSelected" class="logo-file-input" id="logoUpload" />
+        <label for="logoUpload" class="logo-drop-label">
+            @if (_uploading)
+            {
+                <span class="spinner-border spinner-border-sm me-2"></span>
+                <span>Uploading...</span>
+            }
+            else
+            {
+                <i class="bi bi-cloud-upload fs-2 d-block mb-1"></i>
+                <span>Drop logo here or <span class="text-primary">browse</span></span>
+                <span class="text-muted small d-block">PNG, JPG, SVG — max 2MB</span>
+            }
+        </label>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_error))
+    {
+        <div class="text-danger small mt-1">@_error</div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public int CustomerId { get; set; }
+    [Parameter] public string? CurrentLogoUrl { get; set; }
+    [Parameter] public EventCallback<string?> OnLogoChanged { get; set; }
+
+    private bool _uploading;
+    private bool _dragging;
+    private string? _error;
+
+    private static readonly string[] AllowedTypes = ["image/png", "image/jpeg", "image/svg+xml"];
+    private const long MaxBytes = 2 * 1024 * 1024;
+
+    private async Task HandleFileSelected(InputFileChangeEventArgs e)
+    {
+        _dragging = false;
+        await UploadFile(e.File);
+    }
+
+    private async Task HandleDrop(DragEventArgs e)
+    {
+        _dragging = false;
+        // Browser security prevents reading drag-drop files directly in Blazor WASM
+        // The InputFile component handles this; this method resets the drag state
+        await Task.CompletedTask;
+    }
+
+    private async Task UploadFile(IBrowserFile file)
+    {
+        _error = null;
+        if (!AllowedTypes.Contains(file.ContentType))
+        {
+            _error = "Only PNG, JPG, and SVG files are allowed.";
+            return;
+        }
+        if (file.Size > MaxBytes)
+        {
+            _error = "File must be under 2MB.";
+            return;
+        }
+
+        _uploading = true;
+        try
+        {
+            var url = await CustomerService.UploadLogoAsync(CustomerId, file);
+            if (url is not null)
+            {
+                Toast.ShowSuccess("Logo uploaded.");
+                await OnLogoChanged.InvokeAsync(url);
+            }
+            else
+            {
+                _error = "Upload failed. Please try again.";
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = $"Upload error: {ex.Message}";
+        }
+        finally
+        {
+            _uploading = false;
+        }
+    }
+
+    private async Task DeleteLogo()
+    {
+        _uploading = true;
+        try
+        {
+            var ok = await CustomerService.DeleteLogoAsync(CustomerId);
+            if (ok)
+            {
+                Toast.ShowSuccess("Logo removed.");
+                await OnLogoChanged.InvokeAsync(null);
+            }
+            else _error = "Failed to remove logo.";
+        }
+        finally { _uploading = false; }
+    }
+}

@@ -1,0 +1,37 @@
+@inherits LayoutComponentBase
+@using Microsoft.AspNetCore.Components.Authorization
+
+<BlazoredModal />
+<BlazoredToasts Position="Blazored.Toast.Configuration.ToastPosition.TopRight"
+                Timeout="4"
+                ShowProgressBar="true" />
+
+<AuthorizeView>
+    <Authorized>
+        <div class="sidebar">
+            <div class="sidebar-header">
+                <div>
+                    <div class="app-title">Barrett Pet Nutrition</div>
+                    <div class="app-subtitle">Pricing Portal</div>
+                </div>
+            </div>
+            <NavMenu />
+        </div>
+
+        <div class="top-bar">
+            <span class="brand-logo">
+                Barrett <span>Pet Nutrition</span>
+            </span>
+            <TopBar />
+        </div>
+
+        <main class="main-content">
+            @Body
+        </main>
+    </Authorized>
+    <NotAuthorized>
+        <main style="padding: 2rem;">
+            @Body
+        </main>
+    </NotAuthorized>
+</AuthorizeView>

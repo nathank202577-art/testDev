@@ -1,0 +1,32 @@
+@* Reusable metric summary card for the dashboard *@
+<div class="metric-card card shadow-sm h-100" style="border-left: 4px solid @Color">
+    <div class="card-body d-flex align-items-center gap-3">
+        <div class="metric-icon rounded-circle d-flex align-items-center justify-content-center flex-shrink-0"
+             style="width:52px;height:52px;background:@Color20">
+            <i class="bi @Icon fs-4" style="color:@Color"></i>
+        </div>
+        <div class="flex-grow-1">
+            <div class="text-muted small fw-semibold text-uppercase">@Title</div>
+            @if (IsLoading)
+            {
+                <div class="placeholder-glow">
+                    <span class="placeholder col-4 rounded"></span>
+                </div>
+            }
+            else
+            {
+                <div class="metric-value h4 mb-0 fw-bold">@Value</div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public string Value { get; set; } = "0";
+    [Parameter] public string Icon { get; set; } = "bi-circle";
+    [Parameter] public string Color { get; set; } = "#1B3A6B";
+    [Parameter] public bool IsLoading { get; set; }
+
+    private string Color20 => Color + "20";
+}

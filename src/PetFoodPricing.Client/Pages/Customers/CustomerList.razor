@@ -1,0 +1,209 @@
+@page "/customers"
+@attribute [Authorize]
+@inject ICustomerService CustomerService
+@inject NavigationManager Nav
+@inject IToastService Toast
+
+<PageTitle>Customers — Barrett Pet Nutrition</PageTitle>
+
+<div class="page-header d-flex justify-content-between align-items-center mb-4">
+    <h1 class="h3 mb-0">Customers</h1>
+    <a href="/customers/new" class="btn btn-primary">
+        <i class="bi bi-plus-lg me-1"></i> Add Customer
+    </a>
+</div>
+
+<!-- Filters -->
+<div class="card shadow-sm mb-4">
+    <div class="card-body">
+        <div class="row g-2 align-items-end">
+            <div class="col-md-5">
+                <label class="form-label small fw-semibold">Search by Name</label>
+                <input class="form-control" @bind="_nameFilter" @bind:event="oninput" @onkeyup="OnSearch" placeholder="Customer name..." />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label small fw-semibold">Status</label>
+                <select class="form-select" @bind="_statusFilter" @bind:after="LoadCustomers">
+                    <option value="">All</option>
+                    <option value="true">Active</option>
+                    <option value="false">Inactive</option>
+                </select>
+            </div>
+            <div class="col-md-2">
+                <button class="btn btn-primary w-100" @onclick="LoadCustomers">
+                    <i class="bi bi-search me-1"></i> Search
+                </button>
+            </div>
+            <div class="col-md-2">
+                <button class="btn btn-outline-secondary w-100" @onclick="ClearFilters">Clear</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Table -->
+<div class="card shadow-sm">
+    <div class="card-body p-0">
+        @if (_loading)
+        {
+            <div class="p-5 text-center"><LoadingSpinner /></div>
+        }
+        else if (_customers.Count == 0)
+        {
+            <div class="p-4 text-center text-muted">No customers found.</div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-hover mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th @onclick='() => Sort("Name")' class="sortable">
+                                Name <SortIcon Field="Name" Current="_sortField" Asc="_sortAsc" />
+                            </th>
+                            <th>External ID</th>
+                            <th>Contact</th>
+                            <th>Location</th>
+                            <th>Status</th>
+                            <th class="text-end">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var c in PagedCustomers)
+                        {
+                            <tr>
+                                <td>
+                                    <a href="/customers/@c.Id" class="text-decoration-none fw-semibold">@c.Name</a>
+                                </td>
+                                <td class="text-muted small">@c.ExternalId</td>
+                                <td>
+                                    <div>@c.ContactName</div>
+                                    <div class="text-muted small">@c.ContactEmail</div>
+                                </td>
+                                <td class="text-muted small">@c.City@(!string.IsNullOrEmpty(c.State) ? $", {c.State}" : "")</td>
+                                <td>
+                                    <span class="badge @(c.IsActive ? "bg-success" : "bg-secondary")">
+                                        @(c.IsActive ? "Active" : "Inactive")
+                                    </span>
+                                </td>
+                                <td class="text-end">
+                                    <a href="/customers/@c.Id" class="btn btn-sm btn-outline-primary me-1">View</a>
+                                    <a href="/customers/@c.Id/edit" class="btn btn-sm btn-outline-secondary me-1">Edit</a>
+                                    <button class="btn btn-sm btn-outline-danger" @onclick="() => ConfirmDelete(c)">Delete</button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Pagination -->
+            @if (_totalPages > 1)
+            {
+                <div class="d-flex justify-content-between align-items-center px-3 py-2 border-top">
+                    <span class="text-muted small">
+                        Showing @((_currentPage - 1) * PageSize + 1)–@(Math.Min(_currentPage * PageSize, _filtered.Count)) of @_filtered.Count
+                    </span>
+                    <nav>
+                        <ul class="pagination pagination-sm mb-0">
+                            <li class="page-item @(_currentPage == 1 ? "disabled" : "")">
+                                <button class="page-link" @onclick="() => ChangePage(_currentPage - 1)">‹</button>
+                            </li>
+                            @for (int i = 1; i <= _totalPages; i++)
+                            {
+                                var p = i;
+                                <li class="page-item @(p == _currentPage ? "active" : "")">
+                                    <button class="page-link" @onclick="() => ChangePage(p)">@p</button>
+                                </li>
+                            }
+                            <li class="page-item @(_currentPage == _totalPages ? "disabled" : "")">
+                                <button class="page-link" @onclick="() => ChangePage(_currentPage + 1)">›</button>
+                            </li>
+                        </ul>
+                    </nav>
+                </div>
+            }
+        }
+    </div>
+</div>
+
+<!-- Delete Confirm Modal -->
+@if (_deleteTarget is not null)
+{
+    <ConfirmDialog Title="Delete Customer"
+                   Message=@($"Are you sure you want to deactivate <strong>{_deleteTarget.Name}</strong>? This will not remove their data.")
+                   OnConfirm="ExecuteDelete"
+                   OnCancel="() => _deleteTarget = null" />
+}
+
+@code {
+    private const int PageSize = 20;
+    private bool _loading = true;
+    private string _nameFilter = "";
+    private string _statusFilter = "";
+    private string _sortField = "Name";
+    private bool _sortAsc = true;
+    private int _currentPage = 1;
+    private List<CustomerDto> _customers = [];
+    private List<CustomerDto> _filtered = [];
+    private CustomerDto? _deleteTarget;
+
+    private int _totalPages => (int)Math.Ceiling(_filtered.Count / (double)PageSize);
+    private IEnumerable<CustomerDto> PagedCustomers =>
+        _filtered.Skip((_currentPage - 1) * PageSize).Take(PageSize);
+
+    protected override async Task OnInitializedAsync() => await LoadCustomers();
+
+    private async Task LoadCustomers()
+    {
+        _loading = true;
+        bool? active = _statusFilter switch { "true" => true, "false" => false, _ => null };
+        _customers = await CustomerService.GetCustomersAsync(_nameFilter.Length > 0 ? _nameFilter : null, active);
+        ApplySort();
+        _loading = false;
+    }
+
+    private void ApplySort()
+    {
+        _filtered = (_sortField switch
+        {
+            "Name" => _sortAsc ? _customers.OrderBy(c => c.Name) : _customers.OrderByDescending(c => c.Name),
+            _ => _customers.AsEnumerable()
+        }).ToList();
+        _currentPage = 1;
+    }
+
+    private void Sort(string field)
+    {
+        if (_sortField == field) _sortAsc = !_sortAsc;
+        else { _sortField = field; _sortAsc = true; }
+        ApplySort();
+    }
+
+    private async Task OnSearch(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await LoadCustomers();
+    }
+
+    private void ChangePage(int page)
+    {
+        if (page >= 1 && page <= _totalPages) _currentPage = page;
+    }
+
+    private void ClearFilters()
+    {
+        _nameFilter = ""; _statusFilter = ""; _currentPage = 1;
+        _ = LoadCustomers();
+    }
+
+    private void ConfirmDelete(CustomerDto c) => _deleteTarget = c;
+
+    private async Task ExecuteDelete()
+    {
+        if (_deleteTarget is null) return;
+        var ok = await CustomerService.DeleteCustomerAsync(_deleteTarget.Id);
+        if (ok) { Toast.ShowSuccess($"{_deleteTarget.Name} deactivated."); await LoadCustomers(); }
+        else Toast.ShowError("Failed to deactivate customer.");
+        _deleteTarget = null;
+    }
+}
